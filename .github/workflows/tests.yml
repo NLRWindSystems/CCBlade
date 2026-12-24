@@ -1,0 +1,84 @@
+name: Tests
+
+on:
+  push:
+    branches: [master, develop, v2]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  pypi:
+    name: PyPI, ${{ matrix.os }}, Python ${{ matrix.python }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        python: ["3.13", "3.14"]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Build the source archive, and a wheel from it
+        run: |
+          set -o pipefail
+          python -m pip install build
+          python -m build 2>&1 | tee build.log
+      - name: Install the wheel and test dependencies
+        run: |
+          wheel=$(ls dist/*.whl)
+          python -m pip install "${wheel}[test]"
+      - name: Test
+        run: |
+          python -c "import sys; v = '%d.%d' % sys.version_info[:2]; assert v == '${{ matrix.python }}', v"
+          python -m pytest -rs
+      - name: Report build errors
+        if: failure()
+        run: grep -iE "error|fatal" build.log | head -20 | sed 's/^/::error::/' || true
+
+  conda:
+    name: Conda, ${{ matrix.os }}, Python ${{ matrix.python }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash -el {0}  # a login shell activates the environment
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        python: ["3.13", "3.14"]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: conda-incubator/setup-miniconda@v4
+        with:
+          miniforge-version: latest
+          environment-file: environment.yml
+          activate-environment: ccblade
+          python-version: ${{ matrix.python }}
+          conda-remove-defaults: true
+      # Everything comes from conda-forge, including the compilers; pip only runs the build.
+      - name: Build and install
+        run: |
+          set -o pipefail
+          python -m pip install . --no-build-isolation --no-deps -v 2>&1 | tee build.log
+          python -m pip check
+      - name: Test
+        run: |
+          python -c "import sys; v = '%d.%d' % sys.version_info[:2]; assert v == '${{ matrix.python }}', v"
+          python -m pytest -rs
+      - name: Report build errors
+        if: failure()
+        run: grep -iE "error|fatal" build.log | head -20 | sed 's/^/::error::/' || true

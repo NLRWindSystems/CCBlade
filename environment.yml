@@ -1,16 +1,18 @@
-name: test
-
+# Development and test environment:  conda env create -f environment.yml
+name: ccblade
 channels:
   - conda-forge
-  - defaults
-
 dependencies:
-  - meson
-  - ninja
-  - numpy
-  - openmdao
-  - pip
-  - pytest
   - python
-  - setuptools
+  - pip
+  # build
+  - cxx-compiler
+  - meson-python >=0.17
+  - nanobind >=2.4
+  # run
+  - numpy
   - scipy
+  # test
+  - pytest
+  - openmdao
+  - matplotlib-base

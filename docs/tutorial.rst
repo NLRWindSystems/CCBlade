@@ -1,176 +1,108 @@
 .. _tutorial-label:
 
-.. currentmodule:: ccblade
-
 Tutorial
 --------
 
-Three examples are shown below.  The first is a complete setup for the :ref:`NREL 5-MW model <5MW-example>`, the second shows how to model blade :ref:`precurvature <curvature-example>`, and the final shows how to get the provided :ref:`analytic gradients <gradient-example>`.
+The examples are in ``docs/examples`` and can be run as they are.  They share the NREL 5-MW rotor:
 
-.. _5MW-example:
+.. literalinclude:: examples/nrel5mw.py
 
 NREL 5-MW
 ^^^^^^^^^
 
-One example of a CCBlade application is the simulation of the NREL 5-MW reference model's aerodynamic performance.  First, define the geometry and atmospheric properties.
+Loads along the blade at one operating point:
 
 .. literalinclude:: examples/example.py
-    :start-after: # 1 ---
-    :end-before: # 1 ---
+    :start-after: # 1 ---------
+    :end-before: # 1 ---------
 
-Airfoil aerodynamic data is specified using the :class:`CCAirfoil` class.  Rather than use the default constructor, this example uses the special constructor designed to read AeroDyn files directly :meth:`CCAirfoil.initFromAerodynFile`.
-
-.. literalinclude:: examples/example.py
-    :start-after: # 2 ---
-    :end-before: # 2 ---
-
-
-Next, construct the CCBlade object.
+Forces, moments and power are averages over one revolution:
 
 .. literalinclude:: examples/example.py
-    :start-after: # 3 ---
-    :end-before: # 3 ---
+    :start-after: # 2 ---------
+    :end-before: # 2 ---------
 
-
-Evaluate the distributed loads at a chosen set of operating conditions.
-
-.. literalinclude:: examples/example.py
-    :start-after: # 4 ---
-    :end-before: # 4 ---
-
-
-Plot the flapwise and lead-lag aerodynamic loading
+Many cases are computed with one call:
 
 .. literalinclude:: examples/example.py
-    :start-after: # 5 ---
-    :end-before: # 5 ---
+    :start-after: # 3 ---------
+    :end-before: # 3 ---------
 
+Output:
 
-as shown in :num:`Figure #distributed-fig`.
+.. code-block:: text
 
-.. _distributed-fig:
+   angle of attack (deg): [57.69 42.92 31.99 13.63  9.03  7.27  5.85  4.82  4.55  4.29  4.4   4.95
+     5.07  5.23  5.29  5.18  4.94]
+   P = 3525.4 kW, T = 581.4 kN
+   CP = 0.4625, CT = 0.7628, CQ = 0.0613
 
-.. figure:: /images/distributedAeroLoads.*
-    :width: 5in
-    :align: center
-
-    Flapwise and lead-lag aerodynamic loads along blade.
-
-
-To get the power, thrust, and torque at the same conditions (in both absolute and coefficient form), use the :meth:`evaluate <ccblade.CCBlade.evaluate>` method.  This is generally used for generating power curves so it expects ``array_like`` input.  For this example a list of size one is used.
-
-.. literalinclude:: examples/example.py
-    :start-after: # 6 ---
-    :end-before: # 6 ---
-
-
-The result is
-
->>> CP = [ 0.46488096]
->>> CT = [ 0.76926398]
->>> CQ = [ 0.0616323]
-
-Note that the outputs are numpy arrays (of length 1 for this example).  To generate a nondimensional power curve (:math:`\lambda` vs :math:`c_p`):
-
-.. literalinclude:: examples/example.py
-    :start-after: # 7 ---
-    :end-before: # 7 ---
-
-
-:num:`Figure #cp-fig` shows the resulting plot.
-
-.. _cp-fig:
-
-.. figure:: /images/cp.*
-    :width: 5in
-    :align: center
-
-    Power coefficient as a function of tip-speed ratio.
-
-
-CCBlade provides a few additional options in its constructor.  The other options are shown in the following example with their default values.
-
-.. code-block:: python
-
-    # create CCBlade object
-    rotor = CCBlade(r, chord, theta, af, Rhub, Rtip, B, rho, mu,
-                    precone, tilt, yaw, shearExp, hubHt, nSector
-                    tiploss=True, hubloss=True, wakerotation=True, usecd=True, iterRe=1)
-
-The parameters :code:`tiploss` and :code:`hubloss` toggle Prandtl tip and hub losses repsectively. The parameter :code:`wakerotation` toggles wake swirl (i.e., :math:`a^\prime = 0`).  The parameter :code:`usecd` can be used to disable the inclusion of drag in the calculation of the induction factors (it is always used in calculations of the distributed loads).  However, doing so may cause potential failure in the solution methodology (see :cite:`Ning2013A-simple-soluti`).  In practice, it should work fine, but special care for that particular case has not yet been examined, and the default implementation allows for the possibility of convergence failure.  All four of these parameters are ``True`` by default.  The parameter :code:`iterRe` is for advanced usage.  Referring to :cite:`Ning2013A-simple-soluti`, this parameter controls the number of internal iterations on the Reynolds number.  One iteration is almost always sufficient, but for high accuracy in the Reynolds number :code:`iterRe` could be set at 2.  Anything larger than that is unnecessary.
-
-.. _curvature-example:
+All options of the rotor are listed in :ref:`documentation`.
 
 Precurve
 ^^^^^^^^
 
-CCBlade can also simulate blades with precurve.  This is done by using the ``precurve`` and ``precurveTip`` parameters.  These correspond precisely to the ``r`` and ``Rtip`` parameters.  Precurve is defined as the position of the blade reference axis in the x-direciton of the :ref:`blade-aligned coordinate system <azimuth_blade_coord>` (r is the position in the z-direction of the same coordinate system).  Presweep can be specified in the same manner, by using the ``presweep`` and ``presweepTip`` parameters (position in blade-aligned y-axis).  Generally, it is advsiable to set ``precone=0`` for blades with precurve.  There is no loss of generality in defining the blade shape, and including a nonzero precone would change the rotor diameter in a nonlinear way. As an example, a downwind machine with significant curvature could be simulated using:
+``precurve`` and ``precurve_tip`` are the positions of the sections and of the tip in the x direction of the :ref:`blade coordinate system <azimuth_blade_coord>`, as ``r`` and ``Rtip`` are in the z direction.  ``presweep`` and ``presweep_tip`` are those in the y direction.  It is best to use no precone together with precurve, because precone changes the rotor diameter.
 
 .. literalinclude:: examples/precurve.py
-    :start-after: # 1 ---
-    :end-before: # 1 ---
+    :start-after: # 1 ---------
+    :end-before: # 1 ---------
 
-The shape of the blade is seen in :num:`Figure #shape-fig`.  Note that the radius of the blade is preserved because we have set the precone angle to zero.
+.. code-block:: text
 
-.. _shape-fig:
+   straight: CP = 0.4642, CT = 0.7699
+   curved: CP = 0.3610, CT = 0.6532
 
-.. figure:: /images/rotorshape.*
-    :width: 5in
-    :align: center
+Derivatives
+^^^^^^^^^^^
 
-    Profile of an example (highly) precurved blade.
-
-.. _gradient-example:
-
-Gradients
-^^^^^^^^^
-
-CCBlade optinally provides analytic gradients of every output with respect to all design variables.  This is accomplished using an adjoint method (direct method is identical because there is only one state variable at each blade section).  Partial derivatives are provided by `Tapenade <http://www-tapenade.inria.fr:8080/tapenade/index.jsp>`_ and hand calculations.  Starting with the previous example for the NREL 5-MW reference model we add the keyword value ``derivatives=True`` in the constructor.
+With ``derivatives=True`` the results have a dictionary ``d`` with an item for each output and input.  Units are those of the inputs, so derivatives with respect to angles are per degree.
 
 .. literalinclude:: examples/gradients.py
-    :start-after: # 3 ---
-    :end-before: # 3 ---
-
-Now when we ask for the distributed loads, we also get the gradients.  The gradients are returned as a dictionary containing 2D arrays.  These can be accessed as follows:
+    :start-after: # 1 ---------
+    :end-before: # 1 ---------
 
 .. literalinclude:: examples/gradients.py
-    :start-after: # 5 ---
-    :end-before: # 5 ---
+    :start-after: # 2 ---------
+    :end-before: # 2 ---------
 
-Even though many of the matrices are diagonal, the full Jacobian is returned for consistency.  We can compare against finite differencing as follows (with a randomly chosen station along the blade):
+.. code-block:: text
 
-.. literalinclude:: examples/gradients.py
-    :start-after: # 7 ---
-    :end-before: # 7 ---
+   (2, 17)
+   [-0.00077862 -0.00077154]
+   dP/dprecone: [ -5790.57074776 -11272.8954317 ] finite differences: [ -5790.57075316 -11272.89543394]
+   dP/dchord_12: [-847.81508214  835.78706692] finite differences: [-847.8150866   835.78705788]
 
-The output is:
+With ``table_derivatives=True`` there are also items such as ``d["P", "cl"]`` for the airfoil tables, with one axis each for station, angle of attack, Reynolds number and Mach number.  This needs airfoils with ``fit="local"``.
 
->>> (analytic) dNp_i/dr_i = 107.680395098
->>> (fin diff) dNp_i/dr_i = 107.680370762
+Propellers and hover
+^^^^^^^^^^^^^^^^^^^^
 
-Similarly, when we compute thrust, torque, and power we also get the gradients (for either the nondimensional or dimensional form).  The gradients are also returned as a dictionary containing 2D Jacobians.
+.. literalinclude:: examples/propeller.py
+    :start-after: # 1 ---------
+    :end-before: # 1 ---------
 
-.. literalinclude:: examples/gradients.py
-    :start-after: # 6 ---
-    :end-before: # 6 ---
+.. code-block:: text
 
-Let us compare the derivative of power against finite differencing for one of the scalar quantities (precone):
+   efficiency: [0.433 0.689 0.813]  thrust (N): [811.1 584.4 300.5]
+   figure of merit: 0.744
 
-.. literalinclude:: examples/gradients.py
-    :start-after: # 8 ---
-    :end-before: # 8 ---
+Twist design and OpenMDAO
+^^^^^^^^^^^^^^^^^^^^^^^^^
 
->>> (analytic) dP/dprecone = -4585.70729746
->>> (fin diff) dP/dprecone = -4585.71072668
+Twist for the best lift to drag ratio of each section follows from the equations directly.  This is not the twist for the most power if the chord is given, which an optimization finds:
 
+.. literalinclude:: examples/twist_design.py
+    :start-after: # 1 ---------
+    :end-before: # 1 ---------
 
-Finally, we compare the derivative of power against finite differencing for one of the vector quantities (r) at a random index:
+.. literalinclude:: examples/twist_design.py
+    :start-after: # 2 ---------
+    :end-before: # 2 ---------
 
-.. literalinclude:: examples/gradients.py
-    :start-after: # 9 ---
-    :end-before: # 9 ---
+.. code-block:: text
 
->>> (analytic) dP/dr_i = 848.368037506
->>> (fin diff) dP/dr_i = 848.355994992
-
-For more comprehensive comparison to finite differencing, see the unit tests contained in test/test_gradients.py.
+   twist (deg): [20.   20.   20.   20.    6.25  0.41  2.13  1.44 -0.18  4.89  3.85 -4.8
+    -5.05 -5.18 -5.24 -5.26 -5.01]
+   CP before: 0.4784
+   CP after:  0.4865

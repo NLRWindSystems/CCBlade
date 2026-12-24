@@ -1,5 +1,38 @@
 # CCBlade Changelog
 
+## 2.0.0 (not released)
+
+A rewrite with a C++ core and a new Python interface. `docs/migration.rst` lists the new names.
+
+[NEW]:
+
+- no Fortran; builds with Visual C++, clang and gcc
+- propellers, hover, and propeller and helicopter coefficients
+- parked rotors, reversed wind and reversed rotation use the general equations
+- Mach number tables and correction, skin friction correction, rotational augmentation inside the analysis
+- derivatives with respect to density, viscosity, speed of sound and airfoil tables, and for more than one Reynolds number iteration
+- twist design with exact derivatives
+- `Polar` of WISDEM with its corrections, and the AirfoilPrep options as choices; polar files of several formats
+- OpenMDAO components that do not depend on WISDEM's options
+
+[FIX]:
+
+- a parked rotor without yaw, tilt and shear had no loads at all
+- reversed wind and reversed rotation gave the loads of normal operation; without wind there were none
+- the derivatives of the loads with respect to `r` left out part of the effect for curved blades
+- the derivatives of the coefficients with respect to `precurveTip` were wrong in WISDEM
+- propeller brake state without swirl or without drag: the residual was not a number and another solution was returned
+- side force and tilt and yaw moments of a rotor in axial flow are zero, not those of one blade position
+- slowly turning rotors in yaw: the solution next to the undisturbed flow is found
+- `Polar.extrapolate` changed the polar itself, and the moment coefficient fell to zero next to the end of data that end at a multiple of ten degrees
+- `Polar.correction3D` failed for polars in radians; AeroDyn files were written without line breaks
+
+[CHANGE]:
+
+- airfoil smoothing is that of WISDEM (0.01 for lift), less than in CCBlade 1.3 (0.1).  Power of the NREL 5-MW rotor changes by up to 2.7%.
+- the rotor radius in coefficients is `Rtip cos(precone)`, as in WISDEM, without the tip precurve
+
+
 ## 1.2.0 (Dec 18, 2019)
 
 Pietro Bortolotti<pietro.bortolotti@nrel.gov>
