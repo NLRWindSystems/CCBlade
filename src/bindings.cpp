@@ -182,6 +182,7 @@ static nb::tuple totals(In Np, In Tp, In r, In precurve, In presweep, double pre
 }
 
 NB_MODULE(_core, m) {
+  nb::set_leak_warnings(false);  // models may still be cached when Python exits
   nb::class_<Options>(m, "Options").def(nb::init<>())
       .def_rw("B", &Options::B).def_rw("turbine", &Options::turbine).def_rw("tip_loss", &Options::tip_loss)
       .def_rw("hub_loss", &Options::hub_loss).def_rw("swirl", &Options::swirl).def_rw("drag", &Options::drag)
