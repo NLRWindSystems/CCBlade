@@ -35,6 +35,19 @@ def nrel5mw(fit="smooth", airfoils=None, **options):
     return Rotor(**k)
 
 
+def complex_step(f, x):
+    """Derivatives of a function that returns a dictionary: exact to rounding, because nothing is subtracted."""
+    x, h = np.asarray(x, dtype=float), 1e-40
+    cols = []
+    for i in range(x.size):
+        y = x.astype(complex)
+        y.flat[i] += 1j * h
+        cols.append({k: np.imag(v) / h for k, v in f(y if x.ndim else complex(y)).items()})
+    if not x.ndim:
+        return cols[0]
+    return {k: np.stack([c[k] for c in cols], axis=-1) for k in cols[0]}
+
+
 def difference(f, x, step=1e-6):
     """Central differences of a function that returns a dictionary; x may be an array (last axis of the result)."""
     x = np.asarray(x, dtype=float)

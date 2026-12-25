@@ -10,7 +10,8 @@ SMOOTHING = (0.01, 0.001, 0.0001)  # cl, cd, cm
 
 
 def _array(x):
-    return np.ascontiguousarray(x, dtype=float)
+    """Contiguous array of doubles, or of complex numbers for derivatives by complex step."""
+    return np.ascontiguousarray(x, dtype=complex if np.iscomplexobj(x) else float)
 
 
 def _slope_matrix(x):
@@ -73,6 +74,13 @@ class Airfoil:
         if not all(np.all(np.isfinite(y)) for y in (self.cl, self.cd, self.cm)):
             raise ValueError("the tables contain values that are not finite")
         self.fit, self.smoothing, self.log_Re = fit, tuple(smoothing), log_Re
+        # imaginary parts come from complex step; the smoothing and Akima fits are not analytic functions of the data
+        imaginary = [y.imag for y in (self.cl, self.cd, self.cm)] if any(map(np.iscomplexobj, (self.cl, self.cd, self.cm))) else []
+        self.cl, self.cd, self.cm = self.cl.real.copy(), self.cd.real.copy(), self.cm.real.copy()
+        if not any(np.any(y) for y in imaginary):
+            imaginary = []
+        elif fit != "local":
+            raise ValueError("complex step through airfoil tables needs fit='local'")
 
         tables = (self.cl, self.cd, self.cm)
         if fit == "local":
@@ -102,6 +110,13 @@ class Airfoil:
         slope, c0 = self._lift_line @ self.evaluate(x, *self._reference())[0]
         self.lift_slope, self.alpha0 = float(slope), float(-c0 / slope) if abs(slope) > 1e-6 else 0.0
         self._core = _core.AirfoilData(*self._core_args, self.lift_slope, self.alpha0)
+        if imaginary:
+            flat = lambda y: _array(np.moveaxis(y, 0, -1)).ravel()
+            values, slopes = [flat(y) for y in imaginary], [flat(np.tensordot(self._slopes, y, 1)) for y in imaginary]
+            self._core.set_imaginary(values, slopes, 0.0, 0.0)
+            slope, c0 = self._lift_line @ self.evaluate(x + 0j, *self._reference())[0]
+            if self.alpha0 or abs(self.lift_slope) > 1e-6:
+                self._core.set_imaginary(values, slopes, slope.imag, (-c0 / slope).imag)
 
     def _reference(self):
         return self.Re[len(self.Re) // 2], self.Mach[0]
@@ -194,7 +209,12 @@ class Airfoil:
         Returns an array of shape (3, ...).  With derivatives also an array of shape (3, 3, ...) with the
         derivatives of cl, cd, cm (first axis) with respect to alpha, Re, Mach (second axis).
         """
-        a, R, M = np.broadcast_arrays(np.asarray(alpha, dtype=float), np.asarray(Re, dtype=float), np.asarray(Mach, dtype=float))
+        a, R, M = np.broadcast_arrays(alpha, Re, Mach)
+        if any(map(np.iscomplexobj, (a, R, M))):
+            if derivatives:
+                raise ValueError("no derivatives for complex input")
+            v = self._core.evaluate_complex(*(np.ascontiguousarray(x, dtype=complex).ravel() for x in (a, R, M)))
+            return v.T.reshape((3,) + a.shape)
         v, d = self._core.evaluate(_array(a).ravel(), _array(R).ravel(), _array(M).ravel())
         v = v.T.reshape((3,) + a.shape)
         return (v, np.moveaxis(d, 0, -1).reshape((3, 3) + a.shape)) if derivatives else v

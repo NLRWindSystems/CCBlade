@@ -1,6 +1,7 @@
 #include "bem.hpp"
 #include <nanobind/nanobind.h>
 #include <nanobind/ndarray.h>
+#include <nanobind/stl/complex.h>
 #include <nanobind/stl/vector.h>
 
 namespace nb = nanobind;
@@ -15,6 +16,15 @@ static OutArray give(std::vector<double>&& v, std::initializer_list<size_t> shap
   nb::capsule owner(p, [](void* q) noexcept { delete static_cast<std::vector<double>*>(q); });
   return OutArray(p->data(), shape, owner);
 }
+using Cx = std::complex<double>;
+using InC = nb::ndarray<const Cx, nb::c_contig, nb::device::cpu>;
+static nb::object give(const std::vector<Complex>& v, std::initializer_list<size_t> shape) {
+  auto* p = new std::vector<Cx>(v.size());
+  for (size_t i = 0; i < v.size(); ++i) (*p)[i] = v[i].z;
+  nb::capsule owner(p, [](void* q) noexcept { delete static_cast<std::vector<Cx>*>(q); });
+  return nb::cast(nb::ndarray<nb::numpy, Cx>(p->data(), shape, owner));
+}
+static std::vector<Complex> copy(const InC& a) { return std::vector<Complex>(a.data(), a.data() + a.size()); }
 static std::vector<double> copy(const In& a) { return std::vector<double>(a.data(), a.data() + a.size()); }
 static void need(bool ok, const char* what) { if (!ok) throw std::invalid_argument(what); }
 
@@ -54,6 +64,56 @@ static nb::tuple sections(const Options& o, const std::vector<const AirfoilData*
   }
   nb::object dj = derivatives ? nb::cast(give(std::move(J), {m, n, size_t(kOutputs), size_t(kInputs)})) : nb::none();
   return nb::make_tuple(give(std::move(out), {m, n, size_t(kOutputs)}), give(std::move(st), {m, n}), dj);
+}
+
+// ---- the same functions for complex numbers, without derivatives ----
+static nb::tuple sections_complex(const Options& o, const std::vector<const AirfoilData*>& af, InC r, InC chord, InC twist, Cx Rhub, Cx Rtip,
+                                  InC Vx, InC Vy, InC pitch, Cx rho, Cx mu, Cx sound) {
+  const size_t n = r.size(), m = pitch.size();
+  need(af.size() == n && chord.size() == n && twist.size() == n, "one airfoil, chord and twist per section are needed");
+  need(Vx.size() == m * n && Vy.size() == m * n, "Vx and Vy must have shape (cases, sections)");
+  Options free = o; free.induction = false;
+  std::vector<Complex> out(m * n * kOutputs); std::vector<double> st(m * n);
+  for (size_t c = 0; c < m; ++c) for (size_t i = 0; i < n; ++i) {
+    const size_t at = c * n + i;
+    const Complex x[kInputs] = {r.data()[i], chord.data()[i], twist.data()[i], Rhub, Rtip, Vx.data()[at], Vy.data()[at], pitch.data()[c], rho, mu, sound,
+                                0.0, 0.0, 0.0, Complex(af[i]->lift_slope, af[i]->lift_slope_i), Complex(af[i]->alpha0, af[i]->alpha0_i)};
+    double real[kInputs], phi;
+    for (int k = 0; k < kInputs; ++k) real[k] = value(x[k]);
+    const Status s = solve_phi(real, *af[i], o, phi);
+    st[at] = s;
+    Complex* q = &out[at * kOutputs];
+    q[oTwist] = o.inverse ? Complex(NAN) : x[kTwist];
+    if (s != kSolved && s != kUndisturbed) continue;
+    const Options& use = s == kSolved ? o : free;
+    section<Complex>(solve_phi(phi, x, *af[i], use), x, *af[i], use, q);
+  }
+  return nb::make_tuple(give(out, {m, n, size_t(kOutputs)}), give(std::move(st), {m, n}));
+}
+
+static nb::object velocities_complex(InC r, InC precurve, InC presweep, Cx precone, Cx tilt, Cx yaw, Cx hub, Cx shear, InC azimuth, InC U, InC Omega) {
+  const size_t n = r.size(), m = azimuth.size();
+  need(precurve.size() == n && presweep.size() == n && U.size() == m * n && Omega.size() == m, "array sizes do not match");
+  std::vector<Complex> V(m * n * 2);
+  for (size_t c = 0; c < m; ++c) for (size_t i = 0; i < n; ++i) {
+    const size_t j[3] = {i ? i - 1 : i, i, i + 1 < n ? i + 1 : i};
+    Complex rr[3], pc[3];
+    for (int k = 0; k < 3; ++k) { rr[k] = r.data()[j[k]]; pc[k] = precurve.data()[j[k]]; }
+    Complex* q = &V[(c * n + i) * 2];
+    inflow<Complex>(rr, pc, (i ? 1 : 0) | (i + 1 < n ? 2 : 0), presweep.data()[i], precone, tilt, yaw, hub, shear, azimuth.data()[c],
+                    U.data()[c * n + i], Omega.data()[c], q[0], q[1]);
+  }
+  return give(V, {m, n, size_t(2)});
+}
+
+static nb::object totals_complex(InC Np, InC Tp, InC r, InC precurve, InC presweep, Cx precone, Cx Rhub, Cx Rtip, Cx pcT, Cx psT) {
+  const size_t n = r.size(), m = n ? Np.size() / n : 0;
+  need(Tp.size() == Np.size() && Np.size() == m * n && precurve.size() == n && presweep.size() == n, "array sizes do not match");
+  const std::vector<Complex> N = copy(Np), P = copy(Tp), R = copy(r), C = copy(precurve), S = copy(presweep);
+  std::vector<Complex> out(m * 5);
+  for (size_t c = 0; c < m; ++c)
+    integrate<Complex>(int(n), &N[c * n], &P[c * n], R.data(), C.data(), S.data(), precone, Rhub, Rtip, pcT, psT, &out[c * 5]);
+  return give(out, {m, size_t(5)});
 }
 
 // Residual over phi for one section, for plots and tests.
@@ -134,7 +194,7 @@ NB_MODULE(_core, m) {
       .def("__init__", [](AirfoilData* t, In alpha, In re, In mach, bool log_re, std::vector<In> y, std::vector<In> s, double slope, double a0) {
         new (t) AirfoilData();
         t->alpha = copy(alpha); t->mach = copy(mach); t->log_re = log_re; t->lift_slope = slope; t->alpha0 = a0;
-        for (double v : copy(re)) t->re.push_back(t->re_axis(v));
+        for (double v : copy(re)) t->re.push_back(t->re_axis<double>(v));
         need(y.size() == 3 && s.size() == 3, "three tables are needed");
         for (int k = 0; k < 3; ++k) {
           t->y[k] = copy(y[k]); t->m[k] = copy(s[k]);
@@ -148,17 +208,33 @@ NB_MODULE(_core, m) {
         for (size_t i = 0; i < n; ++i) t.eval(a.data()[i], Re.data()[i], M.data()[i], &v[3 * i], reinterpret_cast<double(*)[3]>(&d[9 * i]));
         return nb::make_tuple(give(std::move(v), {n, size_t(3)}), give(std::move(d), {n, size_t(3), size_t(3)}));
       })
+      .def_prop_ro("complex", [](const AirfoilData& t) { return !t.yi[0].empty(); })
+      .def("evaluate_complex", [](const AirfoilData& t, InC a, InC Re, InC M) {
+        const size_t n = a.size(); need(Re.size() == n && M.size() == n, "array sizes do not match");
+        std::vector<Complex> v(n * 3);
+        for (size_t i = 0; i < n; ++i) lookup<Complex>(t, a.data()[i], Re.data()[i], M.data()[i], &v[3 * i]);
+        return give(v, {n, size_t(3)});
+      })
+      .def("set_imaginary", [](AirfoilData& t, std::vector<In> y, std::vector<In> s, double slope, double a0) {
+        need(y.size() == 3 && s.size() == 3, "three tables are needed");
+        for (int k = 0; k < 3; ++k) {
+          need(y[k].size() == t.y[k].size() && s[k].size() == t.y[k].size(), "table has the wrong size");
+          t.yi[k] = copy(y[k]); t.mi[k] = copy(s[k]);
+        }
+        t.lift_slope_i = slope; t.alpha0_i = a0;
+      })
       .def("axis_weights", [](const AirfoilData& t, In Re, In M) {  // (n, nRe), (n, nMach)
         const size_t n = Re.size(), a = t.re.size(), b = t.mach.size();
         std::vector<double> u(n * a), w(n * b);
         for (size_t i = 0; i < n; ++i) {
-          const AxisWeights p = axis_weights(t.re, t.re_axis(Re.data()[i])), q = axis_weights(t.mach, M.data()[i]);
+          const auto p = axis_weights(t.re, t.re_axis<double>(Re.data()[i])), q = axis_weights(t.mach, M.data()[i]);
           for (int k = 0; k < p.n; ++k) u[i * a + p.at[k]] = p.w[k];
           for (int k = 0; k < q.n; ++k) w[i * b + q.at[k]] = q.w[k];
         }
         return nb::make_tuple(give(std::move(u), {n, a}), give(std::move(w), {n, b}));
       });
   m.def("sections", &sections); m.def("residual", &residual); m.def("velocities", &velocities); m.def("totals", &totals);
+  m.def("sections_complex", &sections_complex); m.def("velocities_complex", &velocities_complex); m.def("totals_complex", &totals_complex);
   nb::list names; for (const char* s : {"Np", "Tp", "Mp", "a", "ap", "u", "v", "phi", "alpha", "W", "Re", "Mach", "cl", "cd", "cm", "cn", "ct", "F", "twist"}) names.append(s);
   m.attr("OUTPUTS") = names;
 }

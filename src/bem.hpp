@@ -175,6 +175,18 @@ inline Status solve_phi(const double* x, const AirfoilData& af, const Options& o
   return kFailed;
 }
 
+// The solution for complex inputs, from the one for their real parts: Newton's method in complex numbers.
+inline Complex solve_phi(double phi, const Complex* x, const AirfoilData& af, const Options& o) {
+  constexpr double h = 1e-40;
+  Complex p(phi), real[kInputs];
+  for (int i = 0; i < kInputs; ++i) real[i] = Complex(value(x[i]));
+  // the difference leaves out imaginary parts of the airfoil tables
+  const double slope = (section<Complex>(Complex(phi, h), real, af, o, nullptr).z.imag() -
+                        section<Complex>(Complex(phi), real, af, o, nullptr).z.imag()) / h;
+  for (int it = 0; it < 4; ++it) p -= section<Complex>(p, x, af, o, nullptr) / slope;
+  return p;
+}
+
 // ---- wind and motion at the sections ---------------------------------------
 // r and precurve hold the station and its neighbours; there: bit 1 inner, bit 2 outer exists.
 template <class T>

@@ -70,5 +70,12 @@ The residual, the outputs, the wind components and the integrals are written for
 .. math::
     \frac{df}{dx_i} = \frac{\partial f}{\partial x_i} - \frac{\partial f}{\partial \phi} \frac{\partial R}{\partial x_i} / \frac{\partial R}{\partial \phi}
 
+The core also takes complex numbers.  With an imaginary step :math:`h = 10^{-40}`
+
+.. math::
+    \frac{df}{dx} = \frac{\operatorname{Im} f(x + i h)}{h}
+
+is exact to rounding, because nothing is subtracted, and independent of the dual numbers.  The tests compare the two for every derivative.  In OpenMDAO this is ``check_partials(method="cs")`` and ``check_totals(method="cs")``, after ``setup(force_alloc_complex=True)``.  Complex step runs the same formulas, so a smaller set of tests with finite differences of real results is kept.
+
 .. bibliography:: references.bib
     :style: unsrt

@@ -20,6 +20,16 @@ _OUT = {name: i for i, name in enumerate(_core.OUTPUTS)}
 _OUT_UNIT = dict(phi=1 / DEG, alpha=1 / DEG, twist=1 / DEG)
 
 
+def _complex_array(x):
+    return np.ascontiguousarray(x, dtype=complex) if np.ndim(x) else complex(x)
+
+
+def _number(x):
+    """A float, or a complex number for derivatives by complex step."""
+    x = np.squeeze(x)
+    return complex(x) if np.iscomplexobj(x) else float(x)
+
+
 class Results(dict):
     """Results by name, also as attributes.
 
@@ -91,6 +101,9 @@ class Rotor:
         length, at most half way to the next section
     n_scan : int
         points per quadrant in the search for the inflow angle
+
+    All numbers except integers may be complex, with tiny imaginary parts, to get derivatives with the complex step
+    method.  Airfoil tables too, with fit="local".  Results are then complex, and `derivatives` is not available.
     """
 
     def __init__(self, r, chord, theta, airfoils, Rhub, Rtip, B=3, *, precurve=None, precurve_tip=None, presweep=None,
@@ -108,19 +121,19 @@ class Rotor:
         self.airfoils = list(airfoils) if isinstance(airfoils, (list, tuple, np.ndarray)) else [airfoils] * n
         if len(self.airfoils) != n:
             raise ValueError("one airfoil per section is needed")
-        self.Rhub, self.Rtip = float(np.squeeze(Rhub)), float(np.squeeze(Rtip))
-        if n > 1 and not np.all(np.diff(self.r) > 0):
+        self.Rhub, self.Rtip = _number(Rhub), _number(Rtip)
+        if n > 1 and not np.all(np.diff(self.r.real) > 0):
             raise ValueError("r must be increasing")
-        tol = (1e-4 if end_offset > 0 else 1e-9) * self.Rtip
-        if self.r[0] < self.Rhub - tol or self.r[-1] > self.Rtip + tol:
+        tol = (1e-4 if end_offset > 0 else 1e-9) * self.Rtip.real
+        if self.r[0].real < self.Rhub.real - tol or self.r[-1].real > self.Rtip.real + tol:
             raise ValueError("sections must lie between Rhub and Rtip")
         for name, given, x in (("precurve_tip", precurve_tip, self.precurve), ("presweep_tip", presweep_tip, self.presweep)):
             if given is None:
                 given = x[-1] + (self.Rtip - self.r[-1]) * (x[-1] - x[-2]) / (self.r[-1] - self.r[-2]) if n > 1 else x[-1]
-            setattr(self, name, float(np.squeeze(given)))
+            setattr(self, name, _number(given))
         for name, x in dict(precone=precone, tilt=tilt, yaw=yaw, hub_height=hub_height, shear=shear, rho=rho, mu=mu,
                             sound=sound).items():
-            setattr(self, name, float(np.squeeze(x)))
+            setattr(self, name, _number(x))
         self.B, self.turbine, self.induction, self.end_offset, self.n_sector = int(B), bool(turbine), induction, end_offset, int(n_sector)
 
         o = SimpleNamespace(rotation=False)
@@ -146,31 +159,38 @@ class Rotor:
         """Rotor speed (rpm) for a tip speed ratio."""
         return np.asarray(tip_speed_ratio) * U / self.R / RPM
 
+    def _complex(self, *values):
+        """True if any input is complex, for derivatives by complex step."""
+        return any(map(np.iscomplexobj, values)) or any(np.iscomplexobj(getattr(self, k)) for k in VECTORS + SCALARS) or any(
+            a._core.complex for a in self.airfoils)
+
     # ---- geometry ----------------------------------------------------------------
     def _positions(self):
         """r, precurve and presweep of the sections, moved off the ends of the blade, and the derivatives
         dr/dr, dcurve/dcurve (the same for sweep), dcurve/dr, dsweep/dr."""
         r, n = self.r.copy(), len(self.r)
         curve, sweep = self.precurve.copy(), self.presweep.copy()
-        A, P, C, S = np.eye(n), np.eye(n), np.zeros((n, n)), np.zeros((n, n))
+        kind = complex if self._complex() else float
+        r, curve, sweep = r.astype(kind), curve.astype(kind), sweep.astype(kind)
+        A, P, C, S = np.eye(n, dtype=kind), np.eye(n, dtype=kind), np.zeros((n, n), dtype=kind), np.zeros((n, n), dtype=kind)
         if n < 2:
             return r, curve, sweep, None
-        length, near = self.r[-1] - self.r[0], 1e-4 * self.Rtip
+        length, near = self.r[-1] - self.r[0], 1e-4 * self.Rtip.real
         moved = False
-        for end, there in ((0, self._options.hub_loss and self.r[0] - self.Rhub < near),
-                           (n - 1, self._options.tip_loss and self.Rtip - self.r[-1] < near)):
+        for end, there in ((0, self._options.hub_loss and (self.r[0] - self.Rhub).real < near),
+                           (n - 1, self._options.tip_loss and (self.Rtip - self.r[-1]).real < near)):
             if not there or self.end_offset <= 0:
                 continue
             moved = True
             i = 1 if end == 0 else n - 2  # the neighbour
-            gap = self.r[i] - self.r[end]  # negative at the tip
-            row, t = np.zeros(n), 0.5
-            if self.end_offset * length < 0.5 * abs(gap):
-                t = self.end_offset * length / abs(gap)  # fraction of the way to the neighbour
-                sign = 1.0 if end == 0 else -1.0
+            sign = 1.0 if end == 0 else -1.0
+            gap = sign * (self.r[i] - self.r[end])
+            row, t = np.zeros(n, dtype=kind), 0.5
+            if (self.end_offset * length).real < 0.5 * gap.real:
+                t = self.end_offset * length / gap  # fraction of the way to the neighbour
                 row[-1], row[0] = t / length, -t / length
-                row[i] -= sign * t / abs(gap)
-                row[end] += sign * t / abs(gap)
+                row[i] -= sign * t / gap
+                row[end] += sign * t / gap
             for x, y, D in ((self.r, r, A), (self.precurve, curve, C), (self.presweep, sweep, S)):
                 y[end] = x[end] + t * (x[i] - x[end])
                 D[end] = (x[i] - x[end]) * row
@@ -196,12 +216,15 @@ class Rotor:
             if len(at) == 0:
                 continue
             o.induction = self.induction is not False and not off
-            parts.append((at, _core.sections(o, core, _array(r), self.chord, twist, self.Rhub, self.Rtip, _array(Vx[at]),
-                                             _array(Vy[at]), _array(pitch[at]), self.rho, self.mu, self.sound, derivatives)))
+            args = [o, core, r, self.chord, twist, self.Rhub, self.Rtip, Vx[at], Vy[at], pitch[at], self.rho, self.mu, self.sound]
+            if self._complex(r, twist, Vx, Vy, pitch):
+                parts.append((at, (*_core.sections_complex(*args[:2], *map(_complex_array, args[2:])), None)))
+            else:
+                parts.append((at, _core.sections(*(_array(a) if np.ndim(a) and a is not core else a for a in args), derivatives)))
         if len(parts) == 1:
             out, status, J = parts[0][1]
         else:
-            out, status = np.empty((m, n, len(_OUT))), np.empty((m, n))
+            out, status = np.empty((m, n, len(_OUT)), dtype=parts[0][1][0].dtype), np.empty((m, n))
             J = np.empty((m, n, len(_OUT), 16)) if derivatives else None
             for at, (a, b, c) in parts:
                 out[at], status[at] = a, b
@@ -210,12 +233,12 @@ class Rotor:
         if np.any(status == 3):
             c, i = np.argwhere(status == 3)[0]
             warnings.warn("no solution of the momentum equations at {} points, first at r = {:.3g} m of case {}; "
-                          "their loads are zero".format(int(np.sum(status == 3)), r[i], c))
+                          "their loads are zero".format(int(np.sum(status == 3)), r[i].real, c))
         return out, status, J
 
     def _cases(self, *values):
         """U as (cases, stations), the others as (cases,); and if U has a value per station and if input is scalar."""
-        U, *rest = [np.asarray(v, dtype=float) for v in values]
+        U, *rest = [np.asarray(v, dtype=complex if np.iscomplexobj(v) else float) for v in values]
         per_station = U.ndim == 2 or (U.ndim == 1 and U.size == len(self.r) and U.size > 1 and all(v.size == 1 for v in rest))
         if U.ndim > 1 and 1 in U.shape and U.size != len(self.r):  # OpenMDAO style columns
             U, per_station = U.ravel(), False
@@ -228,11 +251,16 @@ class Rotor:
 
     def _run(self, U, Omega, pitch, azimuth, derivatives, inverse=None):
         r, curve, sweep, chain = self._positions()
-        V, JV = _core.velocities(_array(r), _array(curve), _array(sweep), self.precone * DEG, self.tilt * DEG, self.yaw * DEG,
-                                 self.hub_height, self.shear, _array(azimuth * DEG), _array(U), _array(Omega * RPM), derivatives)
+        args = [r, curve, sweep, self.precone * DEG, self.tilt * DEG, self.yaw * DEG, self.hub_height, self.shear, azimuth * DEG, U, Omega * RPM]
+        if self._complex(U, Omega, pitch, azimuth, inverse):
+            if derivatives:
+                raise ValueError("no derivatives for complex input")
+            V, JV = _core.velocities_complex(*map(_complex_array, args)), None
+        else:
+            V, JV = _core.velocities(*(_array(a) if np.ndim(a) else a for a in args), derivatives)
         if not np.all(np.isfinite(V)):
             raise ValueError("the wind profile has no value at some sections: they are below the ground")
-        out, status, J = self._solve(r, V[..., 0], V[..., 1], pitch * DEG, Omega == 0, derivatives, inverse)
+        out, status, J = self._solve(r, V[..., 0], V[..., 1], pitch * DEG, Omega.real == 0, derivatives, inverse)
         return r, curve, sweep, chain, V, JV, out, status, J
 
     @staticmethod
@@ -356,11 +384,11 @@ class Rotor:
         """
         n = len(self.r)
         single = max(np.ndim(Vx), np.ndim(Vy)) < 2 and np.ndim(pitch) == 0
-        p = np.atleast_1d(np.asarray(pitch, dtype=float))
+        p = np.atleast_1d(np.asarray(pitch, dtype=complex if np.iscomplexobj(pitch) else float))
         shape = np.broadcast_shapes(np.shape(np.atleast_2d(Vx)), np.shape(np.atleast_2d(Vy)), (len(p), n))
         Vx, Vy = np.broadcast_to(Vx, shape), np.broadcast_to(Vy, shape)
         r = self._positions()[0]
-        out, status, _ = self._solve(r, Vx, Vy, np.broadcast_to(p, shape[:1]) * DEG, np.all(Vy == 0, axis=1), False)
+        out, status, _ = self._solve(r, Vx, Vy, np.broadcast_to(p, shape[:1]) * DEG, np.all(Vy.real == 0, axis=1), False)
         values = {k: out[..., i] * _OUT_UNIT.get(k, 1.0) for k, i in _OUT.items() if k != "twist"}
         values.update(Vx=Vx, Vy=Vy, status=status.astype(int), r=np.broadcast_to(r, shape))
         return Results(self._pack(values, single))
@@ -411,8 +439,11 @@ class Rotor:
         azimuth = np.tile(az, m)
         r, curve, sweep, chain, V, JV, out, status, J = self._run(np.repeat(U, ns, axis=0), np.repeat(Omega, ns), np.repeat(pitch, ns), azimuth, want)
         Np, Tp = out[..., _OUT["Np"]], out[..., _OUT["Tp"]]
-        S, JS = _core.totals(_array(Np), _array(Tp), _array(r), _array(curve), _array(sweep), self.precone * DEG, self.Rhub, self.Rtip,
-                             self.precurve_tip, self.presweep_tip, want)
+        args = [Np, Tp, r, curve, sweep, self.precone * DEG, self.Rhub, self.Rtip, self.precurve_tip, self.presweep_tip]
+        if np.iscomplexobj(Np):
+            S, JS = _core.totals_complex(*map(_complex_array, args)), None
+        else:
+            S, JS = _core.totals(*(_array(a) if np.ndim(a) else a for a in args), want)
         # one blade: thrust, side, vertical, torque, moment -> rotor: T, Y, Z, Q, My, Mz, Mb
         ca, sa, B = np.cos(az * DEG), np.sin(az * DEG), self.B
         G = np.zeros((ns, 7, 5))
@@ -489,8 +520,8 @@ class Rotor:
         def ratio(name, top, bottom, a, extra=None):
             """name = constant * top^a / bottom * U^(1 if extra), zero for negative thrust"""
             T, P = res[top], res[bottom]
-            ok = T > 0
-            c = np.where(ok, np.abs(T) ** a / P, 0.0) * (U if extra else 1 / np.sqrt(2))
+            ok = T.real > 0
+            c = np.where(ok, np.where(ok, T, 1.0) ** a / P, 0.0) * (U if extra else 1 / np.sqrt(2))
             res[name] = c
             for wrt in inputs:
                 up = lambda y, x: y.reshape((-1,) + (1,) * (x.ndim - 1))
@@ -530,8 +561,8 @@ class Rotor:
 
         target : "max_efficiency" (largest cl / cd), "max_lift" or "separation", the last two less `margin` degrees
         """
-        V = np.hypot(U, Omega * RPM * self.r * np.cos(self.precone * DEG)) if not self.turbine else Omega * RPM * self.r
-        Re = self.rho * V * self.chord / self.mu
+        V = np.hypot(np.real(U), np.real(Omega * RPM * self.r * np.cos(self.precone * DEG))) if not self.turbine else Omega * RPM * self.r
+        Re = np.real(self.rho * V * self.chord / self.mu)
         if target == "max_efficiency":
             a = [f.max_efficiency(R)[1] for f, R in zip(self.airfoils, Re)]
         elif target == "max_lift":
@@ -566,15 +597,15 @@ class Rotor:
         """
         if isinstance(alpha, str):
             alpha = self.design_alpha(U, Omega, alpha, margin)
-        alpha = np.broadcast_to(np.asarray(alpha, dtype=float), self.r.shape)
+        alpha = np.broadcast_to(alpha, self.r.shape)
         az = self.sectors()
         ns = len(az)
-        full = np.broadcast_to(np.asarray(U, dtype=float), (ns, len(self.r)))
-        r, _, _, chain, V, JV, out, status, J = self._run(full, np.full(ns, float(Omega)), np.full(ns, float(pitch)), az, derivatives, inverse=alpha * DEG)
+        full = np.broadcast_to(U, (ns, len(self.r)))
+        r, _, _, chain, V, JV, out, status, J = self._run(full, np.full(ns, _number(Omega)), np.full(ns, _number(pitch)), az, derivatives, inverse=alpha * DEG)
         if np.any((status != 0) & (status != 4)):
             raise ValueError("no twist gives the angle of attack at stations {}".format(np.unique(np.argwhere(status)[:, 1])))
-        theta = np.degrees(out[..., _OUT["twist"]].mean(axis=0))
-        over = np.flatnonzero(theta > max_twist) if max_twist is not None else []
+        theta = out[..., _OUT["twist"]].mean(axis=0) / DEG
+        over = np.flatnonzero(theta.real > max_twist) if max_twist is not None else []
         capped = over[-1] + 1 if len(over) else 0
         theta[:capped] = max_twist if capped else 0.0
         res = Results(theta=theta, alpha=np.array(alpha))

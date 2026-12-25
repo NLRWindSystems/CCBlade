@@ -50,7 +50,7 @@ CCBlade needs only `numpy` and `scipy`; `openmdao` is needed for `ccblade.omdao`
     pip install ".[test]"
     pytest
 
-The tests compare with results of WISDEM and CCBlade.jl, with published turbines, propellers and hovering rotors, and all derivatives with finite differences.
+The tests compare with results of WISDEM and CCBlade.jl, with published turbines, propellers and hovering rotors, and all derivatives with the complex step method, which is exact to rounding, and with finite differences.
 
 For development, `make` builds the extension in place, and `make test` runs the tests with it.
 

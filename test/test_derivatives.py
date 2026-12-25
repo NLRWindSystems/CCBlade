@@ -1,10 +1,14 @@
-"""All Jacobians against finite differences."""
+"""All Jacobians against the complex step method, and some against finite differences.
+
+Complex step evaluates the same formulas in complex arithmetic, so it is exact, but it cannot find an error that is in
+the formulas themselves or in the choice of a branch.  Finite differences of real results are the check for that.
+"""
 import numpy as np
 import pytest
 
 from ccblade import Airfoil
 from ccblade.rotor import SCALARS, VECTORS
-from cases import CHORD, CURVED, R, RHUB, RTIP, THETA, difference, nrel5mw, polars
+from cases import CHORD, CURVED, R, RHUB, RTIP, THETA, complex_step, difference, nrel5mw, polars
 
 BASE = dict(r=R, chord=CHORD, theta=THETA, Rhub=RHUB, Rtip=RTIP, precone=2.5, tilt=-5.0, yaw=7.0, hub_height=90.0, shear=0.2,
             rho=1.225, mu=1.81206e-5, sound=340.0, **CURVED)
@@ -56,8 +60,29 @@ def setup(name):
     return (lambda **k: nrel5mw(**{"airfoils": airfoils, **base, **k})), base, case
 
 
+def same(exact, approx, scale, what="", tol=1e-9):
+    """Equal to rounding, relative to the largest value or to scale."""
+    err = np.max(np.abs(exact - approx)) / max(np.max(np.abs(approx)), scale)
+    assert err < tol, (what, err)
+
+
 @pytest.mark.parametrize("name", VARIANTS)
 def test_rotor(name):
+    make, base, case = setup(name)
+    kind = "propeller" if name == "propeller" else "turbine"
+    f = lambda k, c: make(**k).evaluate(**c, coefficients=kind)
+    out, real = make().evaluate(**case, coefficients=kind, derivatives=True), f({}, case)
+    for wrt in VECTORS + SCALARS + tuple(case):
+        x0 = case[wrt] if wrt in case else base[wrt]
+        cs = complex_step(lambda x: f({}, {**case, wrt: x}) if wrt in case else f({wrt: x}, case), x0)
+        for of in out:
+            size = abs(real[of]) + (1e-2 * abs(real["T"]) if of in "TYZQMyMzMbP" else 1e-3)
+            same(out.d[of, wrt], cs[of], 1e-3 * size / max(np.max(np.abs(x0)), 1e-3), (of, wrt),
+                 1e-7 if name == "propeller brake" else 1e-9)  # that solution is close to a singular point
+
+
+@pytest.mark.parametrize("name", VARIANTS)
+def test_rotor_finite_differences(name):
     make, base, case = setup(name)
     step, tol = VARIANTS[name].get("step", 1e-5), VARIANTS[name].get("tol", 2e-5)
     kind = "propeller" if name == "propeller" else "turbine"
@@ -83,9 +108,9 @@ def test_sections(name):
     for wrt in VECTORS + SCALARS + tuple(case):
         x0 = case[wrt] if wrt in case else base[wrt]
         f = lambda x: make().loads(**{**case, wrt: x}) if wrt in case else make(**{wrt: x}).loads(**case)
-        fd = difference(f, x0, 1e-5)
+        cs = complex_step(f, x0)
         for of in {of for of, _ in out.d}:
-            close(out.d[of, wrt], fd[of], 1e-3 * np.max(np.abs(out[of])) / max(np.max(np.abs(x0)), 1e-3) + 1e-12, 2e-5, (of, wrt))
+            same(out.d[of, wrt], cs[of], 1e-3 * np.max(np.abs(out[of])) / max(np.max(np.abs(x0)), 1e-3) + 1e-12, (of, wrt))
 
 
 @pytest.mark.parametrize("corrections", [False, True])
@@ -98,37 +123,47 @@ def test_airfoil_tables(corrections):
     sec = f(af).loads(U, Omega, pitch, table_derivatives=True)
     rng = np.random.default_rng(1)
     for t in ("cl", "cd", "cm"):
-        step = [rng.normal(size=a.cl.shape) for a in af]
-        h, y = 1e-5, []
-        for s in (1, -1):
-            new = []
-            for a, d in zip(af, step):
-                table = dict(cl=a.cl, cd=a.cd, cm=a.cm)
-                table[t] = table[t] + s * h * d
-                new.append(Airfoil(a.alpha, **table, Re=a.Re, Mach=a.Mach, fit="local", radians=True))
-            y.append((f(new).evaluate(U, Omega, pitch, coefficients=True), f(new).loads(U, Omega, pitch)))
-        step = np.stack(step)
+        step, h = [rng.normal(size=a.cl.shape) for a in af], 1e-40
+        new = []
+        for a, d in zip(af, step):
+            table = dict(cl=a.cl, cd=a.cd, cm=a.cm)
+            table[t] = table[t] + 1j * h * d
+            new.append(Airfoil(a.alpha, **table, Re=a.Re, Mach=a.Mach, fit="local", radians=True))
+        rotor, step = f(new), np.stack(step)
         if t != "cm":
+            cs = rotor.evaluate(U, Omega, pitch, coefficients=True)
             for of in out:
-                fd = (y[0][0][of] - y[1][0][of]) / 2 / h
-                close(np.tensordot(out.d[of, t], step, 4), fd, 1e-3 * np.max(np.abs(out[of])), 1e-6)
-        for of in ("Np", "Tp", "Mp", "alpha", "a", "cl", "cm"):
-            fd = (y[0][1][of] - y[1][1][of]) / 2 / h
-            close(np.einsum("miparq,parq->mi", sec.d[of, t], step), fd, 1e-3 * np.max(np.abs(sec[of])), 1e-5)
+                same(np.tensordot(out.d[of, t], step, 4), cs[of].imag / h, 1e-3 * np.max(np.abs(out[of])), (of, t))
+        cs = rotor.loads(U, Omega, pitch)
+        for of in {of for of, _ in sec.d}:
+            same(np.einsum("miparq,parq->mi", sec.d[of, t], step), cs[of].imag / h, 1e-3 * np.max(np.abs(sec[of])) + 1e-12, (of, t))
+
+
+def test_complex_values():
+    """Complex numbers without imaginary parts give the results of real ones; derivatives of them are refused."""
+    a, b = nrel5mw(**CURVED), nrel5mw(precone=2.5 + 0j, **CURVED)
+    for name, x in b.evaluate([8.0, 40.0], [9.0, 0.0], 2.0).items():
+        np.testing.assert_allclose(x, a.evaluate([8.0, 40.0], [9.0, 0.0], 2.0)[name], rtol=1e-12, atol=1e-6)
+        assert np.iscomplexobj(x)
+    with pytest.raises(ValueError, match="complex"):
+        b.evaluate(8.0, 9.0, derivatives=True)
+    af = a.airfoils[-1]
+    with pytest.raises(ValueError, match="local"):
+        Airfoil(af.alpha, af.cl + 1e-40j, af.cd, radians=True)
 
 
 def test_wind_speed_per_station():
     rotor = nrel5mw(**CURVED)
     U = 10 + 0.5 * np.sin(R)
     out, sec = rotor.evaluate(U, 11.6, 1.0, derivatives=True), rotor.loads(U, 11.6, 1.0, 20.0, derivatives=True)
-    fd, fs = difference(lambda x: rotor.evaluate(x, 11.6, 1.0), U), difference(lambda x: rotor.loads(x, 11.6, 1.0, 20.0), U)
+    fd, fs = complex_step(lambda x: rotor.evaluate(x, 11.6, 1.0), U), complex_step(lambda x: rotor.loads(x, 11.6, 1.0, 20.0), U)
     for of in out:
         assert out.d[of, "U"].shape == (17,)
-        close(out.d[of, "U"], fd[of], 0, 1e-5)
+        same(out.d[of, "U"], fd[of], 0)
     for of in ("Np", "Tp", "a", "alpha"):
-        close(sec.d[of, "U"], fs[of], 0, 1e-5)
-    same = rotor.evaluate(np.full(17, 10.0), 11.6, 1.0)
-    assert same.P == pytest.approx(rotor.evaluate(10.0, 11.6, 1.0).P, rel=1e-12)
+        same(sec.d[of, "U"], fs[of], 0)
+    constant = rotor.evaluate(np.full(17, 10.0), 11.6, 1.0)
+    assert constant.P == pytest.approx(rotor.evaluate(10.0, 11.6, 1.0).P, rel=1e-12)
 
 
 @pytest.mark.parametrize("name", ["turbine", "sections at the ends", "propeller"])
@@ -139,7 +174,7 @@ def test_twist_design(name):
     for wrt in ("alpha",) + tuple(w for w in VECTORS + SCALARS if w != "theta") + tuple(case):
         x0 = alpha if wrt == "alpha" else case[wrt] if wrt in case else base[wrt]
         f = lambda x: (make(**{wrt: x}) if wrt in base else make()).design_twist(**{**case, "alpha": alpha, **({} if wrt in base else {wrt: x})})
-        close(out.d["theta", wrt], difference(f, x0, 1e-5)["theta"], 1e-4, 2e-5)
+        same(out.d["theta", wrt], complex_step(f, x0)["theta"], 1e-4, wrt)
 
 
 def test_many_cases():
