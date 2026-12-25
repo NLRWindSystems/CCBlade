@@ -20,7 +20,7 @@ test = ["pytest", "openmdao", "matplotlib"]
 docs = ["sphinx", "sphinxcontrib-bibtex"]
 
 [project.urls]
-Repository = "https://github.com/WISDEM/CCBlade"
+Repository = "https://github.com/NLRWindSystems/CCBlade"
 
 # on Windows use Visual C++, which Python itself is built with, even if gcc is on the path
 [tool.meson-python.args]

@@ -65,4 +65,4 @@ CCBlade is primarily developed with the support of the U.S. Department of Energy
 - [Entry Guide](https://nrel.github.io/WETOStack/_static/entry_guide/index.html)
 - [Systems Engineering Workshop](https://nrel.github.io/WETOStack/workshops/user_workshops_2024.html#systems-engineering)
 
-Author: [NREL WISDEM Team](mailto:systems.engineering@nrel.gov). Please report problems at <https://github.com/WISDEM/CCBlade/issues>.
+Author: [NREL WISDEM Team](mailto:systems.engineering@nrel.gov). Please report problems at <https://github.com/NLRWindSystems/CCBlade/issues>.
