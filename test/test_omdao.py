@@ -76,7 +76,7 @@ def test_airfoil_tables_as_inputs(comp):
     k = dict(n_span=17, airfoil_alpha=GRID, airfoil_derivatives=True)
     c = omdao.Loads(**k) if comp == "loads" else omdao.Performance(outputs=["P", "CT", "Mb"], **k)
     # One step along a random direction for each table instead of one for each of its values.  Performance does not depend
-    # on cm, and OpenMDAO 3.45 cannot do this for inputs without declared derivatives.
+    # on cm, and OpenMDAO up to 3.46 cannot do this for inputs without declared derivatives.
     p = problem(c, directional=["airfoil_cl", "airfoil_cd"] + ["airfoil_cm"] * (comp == "loads"), **BLADE, **tables(), U=10.0, Omega=11.6)
     check(p)
 
