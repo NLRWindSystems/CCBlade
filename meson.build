@@ -12,8 +12,9 @@ nb = run_command(py, '-c', 'import nanobind as n; print(n.source_dir()); print(n
   check: true).stdout().strip().split('\n')
 nb_src = nb[0].strip()
 nb_inc = include_directories(nb[1].strip(), nb_src / '../ext/robin_map/include', is_system: true)
+# hidden symbols: without this, two nanobind extensions in one process share part of nanobind's static data on Linux and crash
 nb_lib = static_library('nanobind', nb_src / 'nb_combined.cpp', include_directories: nb_inc, pic: true,
-  dependencies: py.dependency(), override_options: ['warning_level=0'],
+  dependencies: py.dependency(), override_options: ['warning_level=0'], gnu_symbol_visibility: 'inlineshidden',
   cpp_args: big + ['-DNB_COMPACT_ASSERTIONS'] + cpp.get_supported_arguments('-fno-strict-aliasing'))
 
 py.extension_module('_core', 'src/bindings.cpp', link_with: nb_lib, dependencies: py.dependency(),
