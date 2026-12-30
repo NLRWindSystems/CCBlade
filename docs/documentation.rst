@@ -7,7 +7,7 @@ Rotor
 ^^^^^
 
 .. autoclass:: ccblade.Rotor
-    :members: loads, evaluate, design_twist, design_alpha, loads_from_velocity, rotor_speed, sectors, R
+    :members: loads, sensitivities, evaluate, design_twist, design_alpha, loads_from_velocity, rotor_speed, sectors, R
 
 .. autoclass:: ccblade.Results
 
@@ -33,4 +33,4 @@ OpenMDAO
 ^^^^^^^^
 
 .. automodule:: ccblade.omdao
-    :members: Geometry, Loads, Performance, TwistDesign
+    :members: Geometry, Loads, Sensitivities, Performance, TwistDesign

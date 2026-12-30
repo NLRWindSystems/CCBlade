@@ -2,6 +2,7 @@
 
 - `Geometry`: rotor radius and diameter
 - `Loads`: loads along one blade
+- `Sensitivities`: changes of the loads along one blade with wind, motion and pitch, for linear dynamics
 - `Performance`: power, forces and moments for a number of operating points
 - `TwistDesign`: twist for wanted angles of attack
 
@@ -14,7 +15,7 @@ import numpy as np
 import openmdao.api as om
 
 from .airfoil import Airfoil
-from .rotor import DEG, Rotor
+from .rotor import DEG, SENSITIVITIES, Rotor
 
 _VECTORS = dict(r="m", chord="m", theta="deg", precurve="m", presweep="m")
 _SCALARS = dict(Rhub=(1.0, "m"), Rtip=(50.0, "m"), precone=(0.0, "deg"), tilt=(0.0, "deg"), yaw=(0.0, "deg"), hub_height=(80.0, "m"),
@@ -156,6 +157,74 @@ class Loads(_RotorComponent):
                 partials[of, wrt] = d[of, wrt].reshape(n, -1)
             for t in self._tables:
                 partials[of, "airfoil_" + t] = d[of, t].reshape(n, -1)
+
+
+class Sensitivities(_RotorComponent):
+    """Changes of the loads along one blade with velocity and pitch, for linear dynamics; see `Rotor.sensitivities`.
+
+    Inputs have a value for each of the `n_cases` combinations of wind, rotor speed, pitch and azimuth, and outputs have
+    the shape (n_cases, n_span).  With `wind_per_station`, U has that shape too.  Airfoils should be smooth.
+    """
+
+    def initialize(self):
+        super().initialize()
+        self.options.declare("n_cases", default=1, types=int)
+        self.options.declare("outputs", default=SENSITIVITIES[:6] + ("Np", "Tp"), desc="names of results")
+        self.options.declare("wind_per_station", default=False, types=bool, desc="U has one value per station")
+
+    def setup(self):
+        if self.options["airfoil_derivatives"]:
+            raise ValueError("Sensitivities has no derivatives with respect to airfoil tables")
+        self._blade_inputs()
+        m, n, wide = self.options["n_cases"], self.options["n_span"], self.options["wind_per_station"]
+        self._cases = dict(U="m/s", Omega="rpm", pitch="deg", azimuth="deg")
+        for (k, u), v in zip(self._cases.items(), (10.0, 10.0, 0.0, 0.0)):
+            self.add_input(k, np.full((m, n) if wide and k == "U" else m, v), units=u)
+        rows, i = np.arange(m * n), np.repeat(np.arange(m), n)
+        case, station = np.repeat(np.arange(m), n), np.tile(np.arange(n), m)
+        # a section depends on its own properties and, through the angle of a curved blade, on the places of its neighbours
+        near = [(j, k) for j in range(n) for k in range(n) if abs(j - k) <= 2 or k in (0, n - 1)]
+        a, b = np.array(near).T
+        self._near = a, b
+        for of in self.options["outputs"]:
+            units = ("N" if "Mp" in of else "N/m") + ("" if of[0] != "d" else "/deg" if of.endswith("pitch") else "*s/m")
+            self.add_output(of, np.zeros((m, n)), units=units)
+            for wrt in self._wrt:
+                if wrt in ("r", "precurve", "presweep"):
+                    self.declare_partials(of, wrt, rows=(np.arange(m)[:, None] * n + a).ravel(), cols=np.tile(b, m))
+                elif wrt in _VECTORS:
+                    self.declare_partials(of, wrt, rows=rows, cols=station)
+                else:
+                    self.declare_partials(of, wrt)
+            for wrt in self._cases:
+                self.declare_partials(of, wrt, rows=rows, cols=rows if wide and wrt == "U" else i)
+        self._at = case, station
+
+    def _solve(self, inputs, derivatives):
+        wide = self.options["wind_per_station"]
+        U = inputs["U"].reshape(self.options["n_cases"], -1) if wide else inputs["U"].ravel()
+        case = [inputs[k].ravel() for k in ("Omega", "pitch", "azimuth")]
+        return self._cached(inputs, derivatives, lambda rotor, d: rotor.sensitivities(U, *case, derivatives=d))
+
+    def compute(self, inputs, outputs):
+        out = self._solve(inputs, False)
+        for of in self.options["outputs"]:
+            outputs[of] = out[of]
+
+    def compute_partials(self, inputs, partials):
+        d, (case, station) = self._solve(inputs, True).d, self._at
+        for of in self.options["outputs"]:
+            for wrt in self._wrt:
+                x = d[of, wrt]
+                if wrt in ("r", "precurve", "presweep"):
+                    partials[of, wrt] = x[:, self._near[0], self._near[1]].ravel()
+                elif wrt in _VECTORS:
+                    partials[of, wrt] = x[case, station, station]
+                else:
+                    partials[of, wrt] = x.reshape(-1, 1)
+            for wrt in self._cases:
+                x = d[of, wrt]
+                partials[of, wrt] = x[case, station, station] if x.ndim == 3 else x.ravel()
 
 
 class Performance(_RotorComponent):

@@ -188,3 +188,52 @@ def test_many_cases():
             assert out[of][i] == pytest.approx(one[of], rel=1e-10)
         for key in one.d:
             np.testing.assert_allclose(out.d[key][i], one.d[key], rtol=1e-8, atol=1e-6)
+
+
+@pytest.mark.parametrize("name", VARIANTS)
+def test_sensitivities(name):
+    """First derivatives are those of the loads, and second derivatives agree with the complex step method."""
+    make, base, case = setup(name)
+    case = {**case, "azimuth": 40.0}
+    rotor = make()
+    out, loads = rotor.sensitivities(**case, derivatives=True), rotor.loads(**case, derivatives=True)
+    for f in ("Np", "Tp", "Mp"):
+        np.testing.assert_allclose(out[f], loads[f], rtol=1e-12)
+        same(out["d%s_dpitch" % f], loads.d[f, "pitch"], 1e-6, f)
+    # a small change of the velocities, without going through wind and rotor speed
+    ok = out["status"] == 0
+    still = case["Omega"] == 0 and rotor.induction is None
+    h = 1e-20
+    for i, wrt in enumerate(("Vx", "Vy")):
+        V = [out["Vx"] + 0j, out["Vy"] + 0j]
+        V[i] = V[i] + 1j * h
+        if still:
+            break
+        x = rotor.loads_from_velocity(*V, case["pitch"])
+        for f in ("Np", "Tp", "Mp"):
+            same(out["d%s_d%s" % (f, wrt)][ok], x[f].imag[ok] / h, 1e-6, (f, wrt))
+    f = lambda k, c: make(**k).sensitivities(**c)
+    names = [k for k in out if k[0] == "d"] + ["Np", "Tp"]
+    for wrt in VECTORS + SCALARS + tuple(case):
+        x0 = case[wrt] if wrt in case else base[wrt]
+        cs = complex_step(lambda x: f({}, {**case, wrt: x}) if wrt in case else f({wrt: x}, case), x0)
+        for of in names:
+            size = np.max(np.abs(out[of]))
+            same(out.d[of, wrt], cs[of], 1e-3 * size / max(np.max(np.abs(x0)), 1e-3) + 1e-12, (of, wrt), tol=1e-8)
+
+
+def test_sensitivities_by_finite_differences():
+    """Real arithmetic only, with several cases at once and smooth airfoils."""
+    rotor = nrel5mw(**{**BASE, "airfoils": None})
+    U, Omega, pitch, az = np.array([8.0, 11.0, 18.0]), np.array([9.1, 12.0, 12.1]), np.array([0.0, 0.5, 14.9]), np.array([0.0, 120.0, 200.0])
+    d = rotor.sensitivities(U, Omega, pitch, az, derivatives=True).d
+    for i, wrt in enumerate(("U", "Omega", "pitch", "azimuth")):
+        def f(h):
+            c = [U, Omega, pitch, az]
+            c[i] = c[i] + h
+            return rotor.sensitivities(*c)
+        h = 1e-4
+        a, b, c, e = f(h), f(-h), f(2 * h), f(-2 * h)
+        for of in ("dNp_dVx", "dTp_dVy", "dNp_dpitch"):
+            fd = (8 * (a[of] - b[of]) - c[of] + e[of]) / (12 * h)
+            close(d[of, wrt], fd, 1e-6 * np.max(np.abs(a[of])), 1e-5, (of, wrt))

@@ -61,6 +61,14 @@ def test_loads_wind_per_station():
     check(p)
 
 
+@pytest.mark.parametrize("wide", [False, True])
+def test_sensitivities(wide):
+    U = np.array([7.0, 15.0])
+    p = problem(omdao.Sensitivities(n_span=17, n_cases=2, airfoils=nrel5mw().airfoils, wind_per_station=wide), **BLADE,
+                U=U[:, None] + 0.1 * np.arange(17) if wide else U, Omega=[8.5, 12.1], pitch=[0.0, 10.4], azimuth=[0.0, 70.0])
+    check(p)
+
+
 def test_performance():
     U, Omega, pitch = np.array([7.0, 10.0, 15.0]), np.array([8.5, 11.4, 12.1]), np.array([0.0, 0.0, 10.4])
     p = problem(omdao.Performance(n_span=17, n_cases=3, airfoils=nrel5mw().airfoils, rotor_options=dict(n_sector=4)), **BLADE,
