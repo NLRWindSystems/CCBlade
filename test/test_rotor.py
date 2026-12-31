@@ -287,3 +287,25 @@ def test_threads():
         return np.array_equal(rotor.design_twist(9.0, 11.0, alpha=np.full(17, 5.0)).theta, want[2])
     with ThreadPoolExecutor(8) as pool:
         assert all(pool.map(work, range(300)))
+
+
+def test_skewed_wake():
+    """The change of the axial induction, and loads that follow from the velocity with it."""
+    options = dict(precone=0.0, precurve=None, precurve_tip=0.0, shear=0.0, yaw=10.0, tilt=-5.0)
+    plain, skewed = nrel5mw(**options), nrel5mw(**options, skewed_wake=True)
+    az = np.arange(0, 360.0, 30.0)
+    a, b = (r.loads(np.full(12, 9.0), 10.0, 0.0, az) for r in (plain, skewed))
+    chi0 = np.arccos(np.cos(np.radians(10)) * np.cos(np.radians(-5)))
+    along = np.cos(np.radians(10)) * np.sin(np.radians(-5)) * np.cos(np.radians(az)) + np.sin(np.radians(10)) * np.sin(np.radians(az))
+    change = 15 * np.pi / 32 * np.tan(0.5 * (1 + 0.6 * a.a) * chi0) * along[:, None] / np.sin(chi0) * a.r / plain.Rtip
+    np.testing.assert_allclose(b.a, a.a * (1 + change), rtol=1e-9)
+    np.testing.assert_allclose(b.ap, a.ap, rtol=1e-9)
+    np.testing.assert_allclose(np.tan(np.radians(b.phi)), b.Vx * (1 - b.a) / (b.Vy * (1 + b.ap)), rtol=1e-9)
+    np.testing.assert_allclose(b.Np, 0.5 * 1.225 * b.W**2 * plain.chord * b.cn, rtol=1e-3)
+    # the average thrust hardly changes, and without skew nothing does
+    T = [r.evaluate(9.0, 10.0).T for r in (plain, skewed)]
+    assert 0 < abs(T[1] / T[0] - 1) < 2e-3
+    options.update(yaw=0.0, tilt=0.0)
+    np.testing.assert_allclose(nrel5mw(**options, skewed_wake=True).loads(9.0, 10.0).Np, nrel5mw(**options).loads(9.0, 10.0).Np, rtol=1e-12)
+    with pytest.raises(ValueError):
+        nrel5mw(turbine=False, skewed_wake=True)

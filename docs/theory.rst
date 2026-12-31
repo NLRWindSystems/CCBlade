@@ -62,6 +62,13 @@ A section that has drag but no thrust, such as a cylinder in hover, has no solut
 
 A rotor that stands still has no wake in the sense of momentum theory, and by default no induced velocities are used for it.
 
+The wake of a tilted or yawed rotor leans to one side, where it induces more velocity.  With the option ``skewed_wake`` the axial induction factor of the solution is corrected as in AeroDyn, after Glauert and Pitt and Peters,
+
+.. math::
+    a_\text{skew} = a \left(1 + K \tan\frac{\chi}{2} \, \frac{r}{R_\text{tip}} \cos\psi\right), \qquad \chi = (1 + 0.6 a) \, \chi_0, \qquad K = \frac{15 \pi}{32}
+
+where :math:`\chi_0` is the angle between wind and shaft and :math:`\psi` the azimuth from the side to which the wake leans.  The inflow angle, the airfoil coefficients and the loads follow from the corrected value.  The option is off by default.
+
 Derivatives
 ^^^^^^^^^^^
 

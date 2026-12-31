@@ -32,6 +32,10 @@ VARIANTS = {
     "parked with induction": dict(case=dict(U=40.0, Omega=0.0, pitch=30.0), induction=True),
     "reversed rotation": dict(case=dict(U=10.0, Omega=-5.0, pitch=0.0)),
     "reversed wind": dict(case=dict(U=-10.0, Omega=8.0, pitch=0.0)),
+    "skewed wake": dict(skewed_wake=True, yaw=25.0),
+    "skewed wake, above rated": dict(skewed_wake=True, case=dict(U=20.0, Omega=12.1, pitch=17.5)),
+    "skewed wake, high induction": dict(skewed_wake=True, re_iterations=2, tables=True, case=dict(U=5.0, Omega=11.6, pitch=-1.0)),
+    "skewed wake without skew": dict(skewed_wake=True, tilt=0.0, yaw=0.0),
     "straight, axial": dict(precurve=0 * R, precurve_tip=0.0, presweep=0 * R, presweep_tip=0.0, precone=0.0, tilt=0.0, yaw=0.0, shear=0.0),
     "propeller": dict(turbine=False, case=dict(U=10.0, Omega=11.6, pitch=5.0)),
 }
@@ -204,12 +208,14 @@ def test_sensitivities(name):
     ok = out["status"] == 0
     still = case["Omega"] == 0 and rotor.induction is None
     h = 1e-20
+    c, d, e = np.radians(base["yaw"]), np.radians(base["tilt"]), np.radians(40.0)
+    wind = np.cos(c) * np.sin(d) * np.cos(e) + np.sin(c) * np.sin(e), 1 - (np.cos(c) * np.cos(d)) ** 2
     for i, wrt in enumerate(("Vx", "Vy")):
         V = [out["Vx"] + 0j, out["Vy"] + 0j]
         V[i] = V[i] + 1j * h
         if still:
             break
-        x = rotor.loads_from_velocity(*V, case["pitch"])
+        x = rotor.loads_from_velocity(*V, case["pitch"], *wind)
         for f in ("Np", "Tp", "Mp"):
             same(out["d%s_d%s" % (f, wrt)][ok], x[f].imag[ok] / h, 1e-6, (f, wrt))
     f = lambda k, c: make(**k).sensitivities(**c)

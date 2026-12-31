@@ -24,7 +24,7 @@ Units are SI, with angles in degrees and rotor speed in rpm.
 
 - **Rotors**: precurve, presweep, precone, tilt, yaw, wind shear, wind speeds per station, averages over the revolution
 - **Operation**: turbines, propellers and hover, parked rotors, reversed wind and reversed rotation, all with the same equations
-- **Models**: tip and hub loss, wake swirl, high induction, Reynolds and Mach number effects, stall delay by rotation. Each can be switched.
+- **Models**: tip and hub loss, wake swirl, high induction, Reynolds and Mach number effects, stall delay by rotation, skewed wake (off by default). Each can be switched.
 - **Results**: loads along the blade; power, forces, moments and root bending moment; turbine, propeller and helicopter coefficients
 - **Derivatives**: exact, with respect to geometry, operation, air properties and airfoil tables
 - **Design**: twist for wanted angles of attack, for the best lift to drag ratio or for a margin to stall

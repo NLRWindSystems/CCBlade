@@ -13,6 +13,7 @@ A rewrite with a C++ core and a new Python interface. `docs/migration.rst` lists
 - derivatives with respect to density, viscosity, speed of sound and airfoil tables, and for more than one Reynolds number iteration
 - twist design with exact derivatives
 - changes of the loads with velocity and pitch (`Rotor.sensitivities`) with their own derivatives, for linear dynamics
+- correction for the skewed wake of tilted and yawed rotors, as in AeroDyn (`skewed_wake=True`, off by default)
 - complex step through the whole analysis, for checks with `method="cs"` in OpenMDAO
 - `Polar` of WISDEM with its corrections, and the AirfoilPrep options as choices; polar files of several formats
 - OpenMDAO components that do not depend on WISDEM's options
